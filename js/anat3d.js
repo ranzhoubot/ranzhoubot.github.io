@@ -6,8 +6,13 @@ import { dragHint } from './hint3d.js';
 import { load, light, loadLight, guard } from './guard3d.js';
 const ease = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
 export async function mount(host, { base, canvas: given } = {}) {
-  const full = () => Promise.all([...['robot.json', 'clip.json'].map((f) => fetch(base + f).then((r) => r.json())), load(base + 'robot.bin')]).then(([rInfo, c, ab]) => ({ rInfo, pose: c.arm_poses.manhole, geos: () => geosFrom(rInfo, ab) }));
-  const data = light() ? loadLight(base + 'robot-m.rz').then((r) => ({ rInfo: r.info, pose: r.info.pose, geos: () => geosLight(r) })).catch(full) : full(); data.catch(() => {});
+  // The mobile mesh embeds an earlier folded pose. Both mesh variants
+  // must use the same checked arm pose as the manhole playback.
+  const pose = host.dataset.stow ? JSON.parse(host.dataset.stow)
+    : (await fetch(base + 'clip.json').then(r => r.json())).arm_poses.manhole;
+  const full = () => Promise.all([fetch(base + 'robot.json').then(r => r.json()), load(base + 'robot.bin')])
+    .then(([rInfo, ab]) => ({ rInfo, geos: () => geosFrom(rInfo, ab) }));
+  const data = light() ? loadLight(base + 'robot-m.rz').then(r => ({ rInfo: r.info, geos: () => geosLight(r) })).catch(full) : full(); data.catch(() => {});
   const stage = host.querySelector('[data-anat3d]');
   const canvas = given || document.createElement('canvas'); stage.appendChild(canvas);
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true }); renderer.debug.checkShaderErrors = false;
@@ -24,19 +29,20 @@ export async function mount(host, { base, canvas: given } = {}) {
   const floor = new THREE.Mesh(new THREE.CircleGeometry(6, 64), new THREE.MeshStandardMaterial({ color: 0xb4b8bb, metalness: 0, roughness: 0.85 }));
   floor.receiveShadow = true; scene.add(floor);
   const M = mats(light()); await precompile(renderer, scene, cam, env, [M.alu, M.carbon]);
-  const { rInfo, pose, geos } = await data, robot = new Robot(rInfo, geos(), M); scene.add(robot.root);
+  const { rInfo, geos } = await data, robot = new Robot(rInfo, geos(), M); scene.add(robot.root);
   robot.update({ p: [0, 0, 0.4429], q: [1, 0, 0, 0], legs: [0, 1, 2, 3].map(() => [0, 0, 0, 0, 0]), arm: pose, epm: 0 }, 0);
   robot.root.updateMatrixWorld(true);
   const W = (g, v = [0, 0, 0]) => new THREE.Vector3(...v).applyMatrix4(g.matrix);
   const parts = [
-    { a: W(robot.armL[3]), dir: [0.8, 0.5, 0.5], d: 1.15 },
+    // Aim between the tool tip and shoulder so the nozzle stays in frame.
+    { a: W(robot.armL[3]), aim: W(robot.base, [0.15, -0.03, 0.27]), dir: [0.27, 1, 0.34], d: 1.38 },
     { a: W(robot.base, [0, 0.1, -0.025]), dir: [0.05, 1, 0.24], d: 1.05 },
     { a: W(robot.links.RL_shank), dir: [-0.35, 0.9, 0.3], d: 0.75 },
     { a: W(robot.links.FL_foot, [0, 0, 0.0]), dir: [0.85, 0.5, 0.22], d: 0.62 },
     { a: W(robot.base, [0.255, 0, -0.03]), dir: [1, -0.3, 0.25], d: 0.7 },
     { a: W(robot.links.FR_thigh, [0.25, 0, 0]), dir: [-0.35, -1, 0.45], d: 0.95 },
-  ].map((p) => ({ ...p, pos: p.a.clone().add(new THREE.Vector3(...p.dir).normalize().multiplyScalar(p.d)) }));
-  const home = { pos: new THREE.Vector3(1.95, 1.45, 1.08), tgt: new THREE.Vector3(0, 0.02, 0.27) };
+  ].map((p) => ({ ...p, pos: (p.aim || p.a).clone().add(new THREE.Vector3(...p.dir).normalize().multiplyScalar(p.d)) }));
+  const home = { pos: new THREE.Vector3(1.95, 1.45, 1.08), tgt: new THREE.Vector3(0, 0.02, 0.32) };
   const mark = new THREE.Group();
   const ring = new THREE.Mesh(new THREE.RingGeometry(0.036, 0.041, 48), new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff6a1a), transparent: true, opacity: 0, depthTest: false, toneMapped: false }));
   ring.renderOrder = 10; mark.add(ring); scene.add(mark);
@@ -50,6 +56,13 @@ export async function mount(host, { base, canvas: given } = {}) {
     const w = stage.clientWidth, h = stage.clientHeight;
     if (!w || !h) return;
     renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix();
+    const arm = parts[0], distance = Math.max(arm.d, 2.10 / cam.aspect);
+    const prev = arm.pos.distanceTo(arm.aim);
+    arm.pos.sub(arm.aim).setLength(distance).add(arm.aim);
+    if (sel === 0) {
+      if (fly) fly.b.d = distance;
+      else cam.position.sub(controls.target).multiplyScalar(distance / prev).add(controls.target);
+    }
     const next = Math.max(1.07, 1.36 / cam.aspect);
     if (sel < 0 && !fly) cam.position.sub(controls.target).multiplyScalar(next / fit).add(controls.target);
     home.pos.sub(home.tgt).multiplyScalar(next / fit).add(home.tgt); fit = next;
@@ -71,7 +84,7 @@ export async function mount(host, { base, canvas: given } = {}) {
     if (G.stopped) return;
     sel = i; hint.done();
     if (i < 0) { flyTo(home.pos, home.tgt, 1.6); return; }
-    flyTo(parts[i].pos, parts[i].a, 1.5);
+    flyTo(parts[i].pos, parts[i].aim || parts[i].a, 1.5);
   };
   canvas.addEventListener('dblclick', () => select(-1));
   controls.addEventListener('start', () => { controls.autoRotate = false; });

@@ -1,0 +1,117 @@
+/* The same two cameras share the original scene, clip and WebGL canvas. */
+#manhole, #manhole-assisted { scroll-margin-top: 6px; }
+.demo3d .assist-msg { color: #fff; font: 500 14px/1.45 var(--sans); margin-top: 9px; }
+.demo3d .assist-msg[hidden], [data-sim-note][hidden], [data-brace-note][hidden] { display: none; }
+.passage-status { display: contents; }
+.passage-tools, .passage-side, .passage-detail, .passage-chapters, .demo3d.dual.ready .d3-steps { display: none; }
+.demo3d.dual.ready .passage-chapters {
+  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px 16px; margin-top: 16px;
+}
+.demo3d.dual.ready .passage-chapters:has(:nth-child(6)) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.passage-chapters button {
+  display: flex; align-items: baseline; gap: 10px; font: 500 14px/1.45 var(--sans);
+  padding: 13px 0; background: transparent; color: var(--on-dark-2); border: 0;
+  border-top: 1px solid var(--line-dark); text-align: left; cursor: pointer;
+}
+.passage-chapters span { font-size: 12px; font-variant-numeric: tabular-nums; }
+.passage-chapters [aria-current=step], .passage-chapters button:hover { color: #fff; border-color: var(--spark); }
+.passage-chapters [aria-current=step] span { color: var(--spark); }
+.demo3d.ready .passage-tools {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 22px; margin-top: 14px; font: 500 14px/1.3 var(--sans);
+  color: var(--on-dark-2);
+}
+.passage-tools button, .passage-tools select {
+  color: inherit; font: inherit; background: transparent; cursor: pointer;
+  border: 0; border-radius: 8px; min-height: 40px; padding: 0 12px;
+}
+.passage-tools button:hover, .passage-tools select:hover { color: #fff; background: #ffffff0d; }
+.passage-chapters :focus-visible, .passage-tools :focus-visible { outline: 2px solid var(--spark); outline-offset: 3px; }
+.passage-tabs { display: flex; padding: 3px; border-radius: 11px; background: #ffffff0c; gap: 2px; }
+.passage-tabs button[aria-pressed=true] { color: #131619; background: #f5f6f7; font-weight: 600; }
+.passage-track { display: flex; align-items: center; gap: 12px; flex: 1; }
+.passage-track input { flex: 1; width: 50px; height: 36px; cursor: pointer; accent-color: var(--spark); }
+.passage-track [data-time] { font-size: 13px; font-variant-numeric: tabular-nums; min-width: 3em; text-align: right; }
+.passage-track select { padding: 0 5px; color-scheme: dark; }
+.passage-track option { color: #fff; background: #22262b; }
+.passage-track button { width: 40px; display: grid; place-items: center; padding: 0; }
+.demo3d.ready:not(.dual) .d3-fade { z-index: 1; }
+.demo3d.dual.ready .d3-stage canvas { cursor: default; touch-action: pan-y; }
+.demo3d.dual.detail .d3-stage canvas { cursor: grab; }
+.demo3d.dual.detail .d3-stage canvas:active { cursor: grabbing; }
+.demo3d.dual.detail .d3-stage canvas:focus-visible { outline: 2px solid var(--spark); outline-offset: -3px; }
+.detail-hint { display: none; }
+.demo3d.ready .detail-hint:not([hidden]) {
+  display: flex; align-items: center; gap: 12px; margin-top: 4px;
+  color: var(--on-dark-2); font: 500 13px/1.5 var(--sans);
+}
+.detail-hint button {
+  padding: 7px 0; color: #fff; background: transparent; border: 0; font: inherit; white-space: nowrap;
+  text-decoration: underline; text-underline-offset: 4px; cursor: pointer;
+}
+.detail-hint button:hover { color: var(--spark); }
+.demo3d.dual :is(.d3-hint,.d3-fade,.drag3d) { display: none; }
+.demo3d.dual.ready .d3-stage::after {
+  content: ''; position: absolute; pointer-events: none; z-index: 1;
+  top: 0; bottom: 0; left: 50%; width: 2px; background: #181b20;
+}
+.demo3d.dual.ready .passage-detail {
+  display: flex; align-items: center; gap: 7px;
+  position: absolute; left: 50%; top: 12px; transform: translateX(-50%); z-index: 2;
+  border: 1px solid #ffffff4d; border-radius: 24px; background: #171b21db;
+  color: #fff; padding: 8px 13px; font: 500 13px/1.2 var(--sans); cursor: pointer;
+}
+.passage-detail::before {
+  content: ''; width: 10px; height: 10px; border: 1.5px solid currentColor;
+  mask: conic-gradient(from 22.5deg, transparent 45deg, #000 0 90deg, transparent 0 135deg,
+    #000 0 180deg, transparent 0 225deg, #000 0 270deg, transparent 0 315deg, #000 0);
+}
+.demo3d.dual.ready .passage-detail:is(:hover,:focus-visible,[aria-pressed=true]) { border-color: var(--spark); }
+.demo3d.dual.ready .passage-side {
+  display: block; position: absolute; left: 16px; bottom: 14px; z-index: 2;
+  color: #fff; padding: 6px 11px; border-radius: 7px;
+  background: rgb(15 19 22 / .72); font: 600 13px/1.2 var(--sans); pointer-events: none;
+}
+.demo3d.dual.ready .side-out { left: calc(50% + 16px); }
+.demo3d.dual .d3-phase { top: 14px; right: 14px; left: auto; bottom: auto; }
+@media(max-width:760px) {
+  .demo3d.ready .d3-stage { overflow: visible; margin-bottom: 50px; }
+  .demo3d.ready .d3-stage :is(canvas,.d3-poster,.d3-fade) { border-radius: inherit; }
+  .demo3d.ready .passage-status {
+    display: flex; align-items: center; gap: 6px; width: 100%;
+    position: absolute; top: calc(100% + 6px); height: 38px;
+  }
+  .demo3d.ready .passage-status :is(.chip,.d3-phase,.d3-play) { position: static; flex: none; }
+  .demo3d.ready .passage-status .chip { font-size: 11px; letter-spacing: 0; padding: 6px 8px; }
+  .demo3d.ready .passage-status .d3-phase { background: none; color: #fff; padding: 0; font-size: 12px; flex: 1; }
+  .demo3d.ready .passage-status .d3-play { margin-left: auto; padding: 6px 10px; min-width: 56px; }
+  .demo3d.ready.dual .passage-chapters, .demo3d.dual.ready .passage-chapters:has(:nth-child(6)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; margin-top: 6px;
+  }
+  .passage-chapters button { font-size: 13px; gap: 6px; padding: 10px 0; min-height: 42px; }
+  .demo3d.ready .passage-tools { align-items: stretch; flex-direction: column; gap: 4px; margin-top: 10px; font-size: 13px; }
+  .passage-tabs button { flex: 1; padding: 0 4px; white-space: nowrap; }
+  .passage-track { gap: 7px; }
+  .passage-track input { height: 40px; }
+  .passage-track button { width: 38px; }
+  .demo3d.dual.ready .passage-detail {
+    top: 8px; right: 8px; left: auto; transform: none; padding: 7px 10px;
+    font-size: 12px; min-height: 32px;
+  }
+  .demo3d .d3-play { min-height: 34px; min-width: 52px; }
+}
+@media(max-width:760px) and (orientation:portrait) {
+  .demo3d.dual.ready .d3-stage { aspect-ratio: 4 / 5; }
+  .demo3d.dual.ready .d3-stage::after { top: 50%; height: 2px; width: 100%; left: 0; }
+  .demo3d.dual.ready .passage-side { left: 12px; bottom: calc(50% + 10px); font-size: 12px; }
+  .demo3d.dual.ready .side-out { bottom: 10px; }
+}
+@media(max-width:760px) and (orientation:landscape) {
+  .demo3d.dual.ready .d3-stage { aspect-ratio: 16 / 9; }
+  .demo3d.dual.ready .passage-detail { left: 50%; right: auto; transform: translateX(-50%); }
+}
+@media(max-width:365px) {
+  .passage-tabs button { font-size: 12px; }
+  .demo3d.ready .passage-status .d3-phase, .passage-chapters span { font-size: 11px; }
+  .passage-chapters button { font-size: 12px; }
+}
