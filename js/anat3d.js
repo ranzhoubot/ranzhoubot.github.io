@@ -30,25 +30,38 @@ export async function mount(host, { base, canvas: given } = {}) {
   const W = (g, v = [0, 0, 0]) => new THREE.Vector3(...v).applyMatrix4(g.matrix);
   const parts = [
     { a: W(robot.armL[3]), dir: [0.8, 0.5, 0.5], d: 1.15 },
-    { a: W(robot.base, [-0.02, 0.1, 0.06]), dir: [0.7, 0.75, 0.55], d: 1.05 },
+    { a: W(robot.base, [0, 0.1, -0.025]), dir: [0.05, 1, 0.24], d: 1.05 },
     { a: W(robot.links.RL_shank), dir: [-0.35, 0.9, 0.3], d: 0.75 },
     { a: W(robot.links.FL_foot, [0, 0, 0.0]), dir: [0.85, 0.5, 0.22], d: 0.62 },
     { a: W(robot.base, [0.255, 0, -0.03]), dir: [1, -0.3, 0.25], d: 0.7 },
-    { a: W(robot.links.FR_thigh, [0.25, 0, 0]), dir: [0.35, -1, 0.45], d: 0.95 },
+    { a: W(robot.links.FR_thigh, [0.25, 0, 0]), dir: [-0.35, -1, 0.45], d: 0.95 },
   ].map((p) => ({ ...p, pos: p.a.clone().add(new THREE.Vector3(...p.dir).normalize().multiplyScalar(p.d)) }));
   const home = { pos: new THREE.Vector3(1.95, 1.45, 1.08), tgt: new THREE.Vector3(0, 0.02, 0.27) };
   const mark = new THREE.Group();
   const ring = new THREE.Mesh(new THREE.RingGeometry(0.036, 0.041, 48), new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff6a1a), transparent: true, opacity: 0, depthTest: false, toneMapped: false }));
   ring.renderOrder = 10; mark.add(ring); scene.add(mark);
   const controls = new OrbitControls(cam, canvas);
-  Object.assign(controls, { enableDamping: true, dampingFactor: 0.07, enablePan: false, minDistance: 0.3, maxDistance: 5, maxPolarAngle: Math.PI * 0.495, rotateSpeed: 0.7, zoomSpeed: 0.8, autoRotate: true, autoRotateSpeed: 0.55 });
+  Object.assign(controls, { enableDamping: true, dampingFactor: 0.07, enablePan: false, minDistance: 0.45, maxDistance: 5, maxPolarAngle: Math.PI * 0.495, rotateSpeed: 0.7, zoomSpeed: 0.8, autoRotate: true, autoRotateSpeed: 0.55 });
   cam.position.copy(home.pos); controls.target.copy(home.tgt); controls.update();
   canvas.style.touchAction = 'pan-y';
-  const size = () => { const w = stage.clientWidth, h = stage.clientHeight; renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); };
+  let fly = null, sel = -1, fit = 1;
+  // The canvas starts out display:none until compilation completes.
+  const size = () => {
+    const w = stage.clientWidth, h = stage.clientHeight;
+    if (!w || !h) return;
+    renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix();
+    const next = Math.max(1.07, 1.36 / cam.aspect);
+    if (sel < 0 && !fly) cam.position.sub(controls.target).multiplyScalar(next / fit).add(controls.target);
+    home.pos.sub(home.tgt).multiplyScalar(next / fit).add(home.tgt); fit = next;
+  };
   new ResizeObserver(size).observe(stage); size();
-  let fly = null, sel = -1;
+  const orbit = (p, t) => {
+    const v = p.clone().sub(t);
+    return { az: Math.atan2(v.y, v.x), el: Math.atan2(v.z, Math.hypot(v.x, v.y)), d: v.length() };
+  };
   const flyTo = (pos, tgt, dur = 1.5) => {
-    fly = { p0: cam.position.clone(), t0: controls.target.clone(), p1: pos.clone(), t1: tgt.clone(), s: performance.now(), d: dur * 1000 };
+    const a = orbit(cam.position, controls.target), b = orbit(pos, tgt), delta = b.az - a.az;
+    fly = { a, b, turn: Math.atan2(Math.sin(delta), Math.cos(delta)), t0: controls.target.clone(), t1: tgt.clone(), s: performance.now(), d: dur * 1000 };
     controls.autoRotate = false; controls.enabled = false;
   };
   const hint = dragHint(stage.parentElement, { canvas, cam, controls });
@@ -77,9 +90,13 @@ export async function mount(host, { base, canvas: given } = {}) {
     if (!visible) { G.reset(); return; }
     G.frame(now); if (G.stopped) return;
     if (fly) {
-      const x = Math.min(1, (now - fly.s) / fly.d), e = ease(x);
-      cam.position.lerpVectors(fly.p0, fly.p1, e); cam.position.z += Math.sin(Math.PI * e) * 0.18 * fly.p0.distanceTo(fly.p1);
+      // Arc around the assembly instead of flying through it on opposite picks.
+      const x = Math.max(0, Math.min(1, (now - fly.s) / fly.d)), e = ease(x);
+      const { a, b, turn } = fly, arc = Math.sin(Math.PI * e);
+      const az = a.az + turn * e, el = a.el + (b.el - a.el) * e + 0.26 * arc;
+      const d = a.d + (b.d - a.d) * e + arc * Math.min(0.95, Math.abs(turn) * 0.48);
       controls.target.lerpVectors(fly.t0, fly.t1, e);
+      cam.position.set(Math.cos(az) * Math.cos(el), Math.sin(az) * Math.cos(el), Math.sin(el)).multiplyScalar(d).add(controls.target);
       if (x >= 1) { fly = null; controls.enabled = true; if (sel < 0) controls.autoRotate = true; }
     }
     if (controls.autoRotate) controls.autoRotateSpeed = 0.55 * Math.cos((now - t00) / 4500);
@@ -87,11 +104,20 @@ export async function mount(host, { base, canvas: given } = {}) {
     const on = sel >= 0 && !fly;
     ring.material.opacity += ((on ? 0.95 : 0) - ring.material.opacity) * 0.12;
     if (sel >= 0) { mark.position.copy(parts[sel].a); mark.quaternion.copy(cam.quaternion); const s = 1 + 0.08 * Math.sin(now / 260); mark.scale.setScalar(s * (cam.position.distanceTo(parts[sel].a) / 0.6)); }
-    spots.forEach((el, i) => {
+    const placed = [], w = stage.clientWidth, h = stage.clientHeight, pad = (spots[0]?.offsetWidth || 34) * 0.56;
+    const order = spots.map((_, i) => i);
+    if (sel >= 0) order.unshift(...order.splice(sel, 1));
+    for (const i of order) {
+      const el = spots[i];
       v.copy(parts[i].a).project(cam);
-      const hide = v.z > 1 || Math.abs(v.x) > 1.05 || Math.abs(v.y) > 1.05;
-      el.style.left = `${(v.x + 1) * 50}%`; el.style.top = `${(1 - v.y) * 50}%`; el.style.opacity = hide ? '0' : (sel >= 0 && sel !== i ? '0.35' : '1');
-    });
+      const x = (v.x + 1) * w / 2, y = (1 - v.y) * h / 2;
+      const hide = Math.abs(v.z) > 1 || x < pad || x > w - pad || y < pad || y > h - pad ||
+        placed.some(p => Math.hypot(p.x - x, p.y - y) < 2 * pad);
+      el.style.visibility = hide ? 'hidden' : '';
+      if (hide) continue;
+      placed.push({ x, y });
+      el.style.left = `${x}px`; el.style.top = `${y}px`; el.style.opacity = sel >= 0 && sel !== i ? '0.35' : '1';
+    }
     renderer.render(scene, cam);
   };
   await renderer.compileAsync(scene, cam);

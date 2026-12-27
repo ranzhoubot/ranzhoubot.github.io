@@ -66,14 +66,14 @@ export async function mount(host, { base, state = 'on', canvas: given } = {}) {
     (k === 'on' ? scene : foot).add(flux[k]);
   }
   const controls = new OrbitControls(cam, canvas);
-  const home = () => { cam.position.set(0.13, -0.17, 0.045); controls.target.set(0, 0, 0.01); controls.update(); };
+  const home = () => { cam.position.set(0.13, -0.17, 0.054 + lift / 2); controls.target.set(0, 0, 0.019 + lift / 2); controls.update(); };
+  let st = state, lift = st === 'on' ? 0 : 0.012, pulse = 0, mix = st === 'on' ? 1 : 0, visible = true, last = performance.now();
   Object.assign(controls, { enableDamping: true, dampingFactor: 0.08, enablePan: false, minDistance: 0.09, maxDistance: 0.45, maxPolarAngle: Math.PI * 0.5, rotateSpeed: 0.7, autoRotate: true, autoRotateSpeed: 0.6 });
   home(); canvas.addEventListener('dblclick', home);
   controls.addEventListener('start', () => { controls.autoRotate = false; });
   canvas.style.touchAction = 'pan-y';
-  const size = () => { const w = stage.clientWidth, h = stage.clientHeight; renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); };
+  const size = () => { const w = stage.clientWidth, h = stage.clientHeight; if (!w || !h) return; renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); };
   new ResizeObserver(size).observe(stage); size();
-  let st = state, lift = st === 'on' ? 0 : 0.012, pulse = 0, mix = st === 'on' ? 1 : 0, visible = true, last = performance.now();
   new IntersectionObserver((es) => es.forEach((e) => { visible = e.isIntersecting; })).observe(host);
   const M4 = new THREE.Matrix4();
   const hint = dragHint(stage, { canvas, cam, controls });
@@ -86,7 +86,8 @@ export async function mount(host, { base, state = 'on', canvas: given } = {}) {
     G.frame(now); if (G.stopped) return;
     const want = st === 'on' ? 1 : 0;
     mix += (want - mix) * Math.min(1, dt * 5);
-    lift += ((st === 'on' ? 0 : 0.012) - lift) * Math.min(1, dt * 4);
+    const dy = ((st === 'on' ? 0 : 0.012) - lift) * Math.min(1, dt * 4);
+    lift += dy; cam.position.z += dy / 2; controls.target.z += dy / 2;
     foot.position.z = lift;
     pulse = Math.max(0, pulse - dt * 2.2);
     const glow = new THREE.Color(ORANGE).multiplyScalar(2.5 * pulse);

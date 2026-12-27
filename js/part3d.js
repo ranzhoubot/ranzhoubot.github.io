@@ -50,6 +50,17 @@ export async function mount(host, { base, key, mode = 'shut', onMode, onStop, ca
     if (!groups[p.group]) flip.add(groups[p.group] = new THREE.Group());
     groups[p.group].add(m);
   }
+  // Measured bounds include connectors and fasteners beyond the nominal case.
+  const layers = Object.entries(groups).map(([id, group]) => {
+    let right = -Infinity, low = Infinity, high = -Infinity;
+    for (const { geometry } of group.children) {
+      geometry.computeBoundingBox();
+      const { min, max } = geometry.boundingBox;
+      right = Math.max(right, max.x);
+      low = Math.min(low, min.z - mid); high = Math.max(high, max.z - mid);
+    }
+    return { group, up: (cfg.up[id] || 0) / L, right, low, high };
+  });
   const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'); svg.setAttribute('class', 'p3-lines'); svg.setAttribute('aria-hidden', 'true'); canvas.after(svg);
   const labels = [...stage.querySelectorAll('[data-l]')].map((el) => {
     const [kind, id] = el.dataset.l.split(':'), line = document.createElementNS(NS, 'path'), dot = document.createElementNS(NS, 'circle'); dot.setAttribute('r', '2.5'); svg.append(line, dot);
@@ -59,10 +70,17 @@ export async function mount(host, { base, key, mode = 'shut', onMode, onStop, ca
   Object.assign(controls, { enableDamping: true, dampingFactor: 0.07, enablePan: false, maxPolarAngle: Math.PI * 0.49, minPolarAngle: 0.25, rotateSpeed: 0.7, zoomSpeed: 0.8 });
   canvas.style.touchAction = 'pan-y';
   const lows = Math.min(...Object.values(cfg.up)), tops = Math.max(...Object.values(cfg.up)), hOpen = (tops - lows + cfg.box[2]) / L, hShut = cfg.box[2] / L;
-  let W = 1, H = 1, dist = { shut: 3, open: 3 };
+  let W = 1, H = 1, dist = { shut: 3, open: 3 }, fitted = false;
   const size = () => {
+    if (!stage.clientWidth || !stage.clientHeight) return;
+    const prev = dist;
     W = stage.clientWidth; H = stage.clientHeight; renderer.setSize(W, H, false); cam.aspect = W / H; cam.updateProjectionMatrix(); svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
     const t = Math.tan(cam.fov * Math.PI / 360), narrow = W < 560; dist = { shut: Math.max(1.22 / (2 * t), 1.3 / (2 * t * cam.aspect * (narrow ? 0.88 : 0.7))), open: Math.max((hOpen + 0.62) / (2 * t * 0.86), 1.24 / (2 * t * cam.aspect * (narrow ? 0.62 : 0.6))) };
+    if (fitted) {
+      const scale = dist[st] / prev[st];
+      cam.position.sub(controls.target).multiplyScalar(scale).add(controls.target);
+      if (tr) tr.d0 *= scale;
+    }
   };
   new ResizeObserver(size).observe(stage); size();
   controls.minDistance = 1.2; controls.maxDistance = 9;
@@ -70,21 +88,30 @@ export async function mount(host, { base, key, mode = 'shut', onMode, onStop, ca
   const zOf = (m) => (m === 'open' ? hOpen / 2 - 0.06 : hShut * 0.4);
   controls.target.set(0, 0, zOf(mode)); cam.position.copy(controls.target).addScaledVector(dir0(mode === 'open' ? 0.46 : 0.52), dist[mode]); controls.update();
   let st = mode, x = mode === 'open' ? 1 : 0, tr = null, seen = false, auto = !still, visible = true, inAt = 0; const v = new THREE.Vector3(), o = new THREE.Vector3(), nv = new THREE.Vector3();
+  fitted = true;
   const pose = (u) => {
     const r = info.flip ? ease(clamp(u / 0.62)) : 0, e = info.flip ? ease(clamp((u - 0.3) / 0.7)) : ease(u);
     if (info.flip) flip.rotation.y = Math.PI * (1 - r);
-    const hop = info.flip ? Math.sin(Math.PI * clamp(u / 0.62)) * 0.3 : 0;
-    flip.position.z = mid + hop - (e * lows) / L;
-    for (const g in groups) groups[g].position.z = (e * (cfg.up[g] || 0)) / L;
+    // The lowest corner after a Y rotation has max X and either min or max Z.
+    const sin = Math.sin(flip.rotation.y), cos = Math.cos(flip.rotation.y);
+    let support = 0;
+    for (const { group, up, right, low, high } of layers) {
+      group.position.z = e * up;
+      support = Math.max(support, sin * right - cos * ((cos < 0 ? high : low) + group.position.z));
+    }
+    const rest = mid - e * lows / L;
+    const hop = info.flip ? Math.sin(Math.PI * clamp(u / 0.62)) * 0.42 : 0;
+    flip.position.z = Math.max(rest + hop, support + 0.0001);
     renderer.shadowMap.needsUpdate = true;
+    return zOf('shut') + (zOf('open') - zOf('shut')) * e + flip.position.z - rest;
   };
-  pose(x);
+  controls.target.z = pose(x);
   const hint = dragHint(stage, { canvas, cam, controls });
   const G = guard({ renderer, host, canvas, onStop: (w) => { hint.done(); host.classList.remove('has3d'); if (onStop) onStop(w); } });
   const set = (m) => {
     if (m === st || G.stopped) return;
     st = m; auto = false; const off = v.subVectors(cam.position, controls.target).length();
-    tr = { t: performance.now(), x0: x, x1: m === 'open' ? 1 : 0, d0: off, d1: dist[m], z0: controls.target.z, z1: zOf(m), ms: still ? 1 : info.flip ? 2300 : 1700 };
+    tr = { t: performance.now(), x0: x, x1: m === 'open' ? 1 : 0, d0: off, ms: still ? 1 : info.flip ? 2300 : 1700 };
     if (onMode) onMode(m);
   };
   controls.addEventListener('start', () => { seen = true; });
@@ -98,12 +125,20 @@ export async function mount(host, { base, key, mode = 'shut', onMode, onStop, ca
   const px = (p) => { p.project(cam); return [(p.x + 1) * W / 2, (1 - p.y) * H / 2]; };
   const tag = () => {
     const rest = !tr, rows = [], used = [];
+    const inside = (x, y) => x >= 3 && x <= W - 3 && y >= 3 && y <= H - 3;
     for (const l of labels) {
       if (l.kind === 'port') {
         const c = cfg.ports[l.id]; nv.set(c[3], c[4], 0).applyQuaternion(flip.quaternion); v.set(c[0] / L, c[1] / L, c[2] / L - mid).applyMatrix4(flip.matrixWorld);
         o.subVectors(cam.position, v).normalize(); const vis = st === 'shut' && rest && nv.dot(o) > 0.2; const [ax, ay] = px(o.copy(v)); let [bx, by] = px(o.copy(v).addScaledVector(nv, 0.15)); by += 8;
-        if (vis) { const w = l.el.offsetWidth / 2 + 4; for (let n = 0; n < 4; n++) { const hit = used.find((u) => Math.abs(u[0] - bx) < u[2] + w && Math.abs(u[1] - by) < 30); if (!hit) break; by = hit[1] + 31; } used.push([bx, by, w]); }
-        place(l, vis, ax, ay, bx, by, false);
+        if (vis && inside(ax, ay)) {
+          const w = l.el.offsetWidth / 2 + 4, h = l.el.offsetHeight / 2 + 2;
+          bx = Math.max(w + 2, Math.min(W - w - 2, bx));
+          by = Math.max(h + 4, Math.min(H - h - 4, by));
+          const y = [0, 1, -1, 2, -2, 3, -3].map(n => by + n * (h * 2 + 1)).find(y =>
+            y >= h && y <= H - h && !used.some(u => Math.abs(u.x - bx) < u.w + w && Math.abs(u.y - y) < u.h + h));
+          if (y !== undefined) { used.push({ x: bx, y, w, h }); place(l, true, ax, ay, bx, y, false); continue; }
+        }
+        place(l, false);
       } else {
         const c = cfg.layers[l.id], z = (c[1] / L) - mid + groups[c[0]].position.z; let b = null;
         for (const [x1, y1] of c[2]) { const q = px(v.set(x1 / L, y1 / L, z).applyMatrix4(flip.matrixWorld)); if (!b || q[0] > b[0]) b = q; }
@@ -111,7 +146,11 @@ export async function mount(host, { base, key, mode = 'shut', onMode, onStop, ca
       }
     }
     rows.sort((a, b) => a[1][1] - b[1][1]); let py = -99; const xr = Math.max(...rows.map((r) => r[1][0]), 0);
-    for (const [l, b] of rows) { const w = l.el.offsetWidth, y = Math.max(b[1], py + 32); py = y; place(l, st === 'open' && rest, b[0], b[1], Math.min(xr + (W < 560 ? 14 : 44), W - w - 8), y, false); }
+    rows.forEach(([l, b], i) => {
+      const y = Math.max(20, py + 32, Math.min(b[1], H - 20 - 32 * (rows.length - 1 - i)));
+      py = y;
+      place(l, st === 'open' && rest && inside(...b), b[0], b[1], Math.min(xr + (W < 560 ? 14 : 44), W - l.el.offsetWidth - 8), y, false);
+    });
   };
   const frame = (now) => {
     if (G.stopped) return;
@@ -120,8 +159,10 @@ export async function mount(host, { base, key, mode = 'shut', onMode, onStop, ca
     G.frame(now); if (G.stopped) return;
     if (auto && inAt && now - inAt > 1500 && !seen) set('open');
     if (tr) {
-      const u = clamp((now - tr.t) / tr.ms), e = ease(u); x = tr.x0 + (tr.x1 - tr.x0) * u; pose(x);
-      const z = tr.z0 + (tr.z1 - tr.z0) * e, d = tr.d0 + (tr.d1 - tr.d0) * e; v.subVectors(cam.position, controls.target).setLength(d); controls.target.z = z; cam.position.copy(controls.target).add(v);
+      const u = clamp((now - tr.t) / tr.ms), e = ease(u); x = tr.x0 + (tr.x1 - tr.x0) * u;
+      const z = pose(x), d = tr.d0 + (dist[st] - tr.d0) * e;
+      const clearance = 3.65 * Math.sin(flip.rotation.y);
+      v.subVectors(cam.position, controls.target).setLength(Math.max(d, clearance)); controls.target.z = z; cam.position.copy(controls.target).add(v);
       if (u >= 1) tr = null;
     }
     if (W < 560) cam.setViewOffset(W, H, W * 0.085 * x, 0, W, H); else if (cam.view) cam.clearViewOffset();
